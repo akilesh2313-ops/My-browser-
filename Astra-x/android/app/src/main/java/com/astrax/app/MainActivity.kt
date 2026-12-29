@@ -1,5 +1,7 @@
 package com.astrax.app
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -8,6 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -55,7 +60,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class ChatMessage(val text: String, val fromUser: Boolean)
+data class ChatMessage(val text: String, val fromUser: Boolean, val imageBase64: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,12 +119,20 @@ fun AstraApp(speak: (String) -> Unit) {
                             input = ""
                             busy = true
                             scope.launch {
-                                val reply = try {
-                                    AstraApi.service.chat(ChatRequest(prompt, selectedTool)).reply
+                                try {
+                                    if (selectedTool == "Image Studio") {
+                                        val generated = AstraApi.service.generateImage(ImageRequest(prompt))
+                                        messages = messages + ChatMessage("Generated image", false, generated.image_base64)
+                                    } else {
+                                        val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool)).reply
+                                        messages = messages + ChatMessage(reply, false)
+                                    }
                                 } catch (e: Exception) {
-                                    "I couldn't reach the Astra x server. Check that the backend is running and the app's BASE_URL is correct. (${e.localizedMessage ?: "Connection error"})"
+                                    messages = messages + ChatMessage(
+                                        "I couldn't complete that request. Check the backend URL, server logs, provider access and billing. (${e.localizedMessage ?: "Connection error"})",
+                                        false
+                                    )
                                 }
-                                messages = messages + ChatMessage(reply, false)
                                 busy = false
                             }
                         }
@@ -218,8 +231,29 @@ fun MessageBubble(message: ChatMessage, onSpeak: () -> Unit) {
             Surface(
                 color = if (message.fromUser) Color(0xFFE8E8EB) else Color.Transparent,
                 shape = RoundedCornerShape(16.dp)
-            ) { Text(message.text, Modifier.padding(12.dp), fontSize = 14.sp, lineHeight = 21.sp) }
-            if (!message.fromUser) {
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(message.text, fontSize = 14.sp, lineHeight = 21.sp)
+                    message.imageBase64?.let { encoded ->
+                        val bitmap = remember(encoded) {
+                            try {
+                                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            } catch (_: Exception) { null }
+                        }
+                        bitmap?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Image(
+                                bitmap = it,
+                                contentDescription = "Generated image",
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
+                }
+            }
+            if (!message.fromUser && message.imageBase64 == null) {
                 TextButton(onClick = onSpeak, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Default.VolumeUp, null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
