@@ -1,60 +1,104 @@
+import base64
 import os
+from typing import List, Optional
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 from openai import OpenAI
+from pydantic import BaseModel, Field
 
-app = FastAPI(title="Astra x API", version="1.0.0")
+app = FastAPI(title="Astra x API", version="1.2.0")
 
-# Development-friendly CORS. Restrict allow_origins to your app/web domain for production.
+# Development default only. Set ASTRA_ALLOWED_ORIGINS for a deployed web client.
+origins = [x.strip() for x in os.getenv("ASTRA_ALLOWED_ORIGINS", "*").split(",") if x.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
 MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1")
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     mode: str = Field(default="AI Brain", max_length=64)
+    # Optional sampled video frames or a single image as data URLs.
+    images: List[str] = Field(default_factory=list, max_length=8)
 
 class ChatResponse(BaseModel):
     reply: str
 
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=4000)
+    size: str = Field(default="1024x1024", pattern="^(1024x1024|1536x1024|1024x1536)$")
+
+class ImageResponse(BaseModel):
+    image_base64: str
+    mime_type: str = "image/png"
+
 MODE_GUIDANCE = {
-    "AI Brain": "Be a helpful, accurate general-purpose assistant. Explain reasoning clearly without exposing hidden chain-of-thought.",
-    "AI Coding": "Act as a careful software engineering assistant. Provide correct, secure, maintainable code and explain how to run it.",
-    "Deep Research": "Help structure research carefully. Distinguish established facts from uncertainty and do not invent citations.",
-    "Image Studio": "Help the user develop image concepts and prompts. If image generation is not connected, be transparent.",
-    "Video Analysis": "Help plan video analysis. Do not claim to have seen a video unless one is actually supplied to a connected service.",
-    "3D Studio": "Help with 3D modelling concepts, geometry, workflows, and scripts. Be clear about what is conceptual.",
+    "AI Brain": "Be a helpful, accurate general-purpose assistant. Explain clearly.",
+    "AI Coding": "Act as a careful software engineering assistant. Provide secure, maintainable code and explain how to run it.",
+    "Deep Research": "Research the user's question using the web search tool. Prefer authoritative sources, compare evidence, cite sources in the answer, and clearly separate facts from uncertainty.",
+    "Image Studio": "Help the user plan image concepts and prompts. Image generation is available through the dedicated image endpoint.",
+    "Video Analysis": "Analyze only the supplied sampled video frames. State that conclusions are based on the provided frames, not continuous playback.",
+    "3D Studio": "Help with 3D modelling, geometry, asset planning, and scripts. Do not claim a 3D file was generated unless a configured provider returned one.",
     "Voice Assistant": "Respond conversationally and concisely, suitable for spoken playback.",
 }
 
+def get_client():
+    key = os.getenv("OPENAI_API_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="Server is missing OPENAI_API_KEY.")
+    return OpenAI(api_key=key)
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "Astra x"}
+    return {"status": "ok", "service": "Astra x", "features": {
+        "chat": True, "deep_research": True, "image_generation": True,
+        "video_frame_analysis": True, "voice": "android-device",
+        "three_d_generation": bool(os.getenv("THREE_D_PROVIDER_URL")),
+    }}
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(body: ChatRequest):
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=503, detail="Server is missing OPENAI_API_KEY.")
     try:
-        client = OpenAI(api_key=api_key)
+        client = get_client()
         instruction = MODE_GUIDANCE.get(body.mode, MODE_GUIDANCE["AI Brain"])
+        content = [{"type": "input_text", "text": body.message}]
+        for frame in body.images:
+            if not frame.startswith("data:image/"):
+                raise HTTPException(status_code=400, detail="Images must be image data URLs.")
+            content.append({"type": "input_image", "image_url": frame})
+        kwargs = {}
+        if body.mode == "Deep Research":
+            kwargs["tools"] = [{"type": "web_search_preview"}]
         response = client.responses.create(
             model=MODEL,
-            instructions=(
-                "You are Astra x, an AI assistant. " + instruction +
-                " Be honest about limitations. Do not claim unavailable tools were used."
-            ),
-            input=body.message,
+            instructions="You are Astra x. " + instruction + " Be honest about limitations.",
+            input=[{"role": "user", "content": content}],
+            **kwargs,
         )
         return ChatResponse(reply=response.output_text)
+    except HTTPException:
+        raise
     except Exception as exc:
-        # Do not expose provider internals or secrets to clients.
         raise HTTPException(status_code=502, detail="The AI provider request failed.") from exc
+
+@app.post("/v1/images/generate", response_model=ImageResponse)
+def generate_image(body: ImageRequest):
+    try:
+        result = get_client().images.generate(
+            model=IMAGE_MODEL, prompt=body.prompt, size=body.size
+        )
+        encoded = result.data[0].b64_json
+        if not encoded:
+            raise HTTPException(status_code=502, detail="Image provider returned no image.")
+        return ImageResponse(image_base64=encoded)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Image generation failed. Check server model access and billing.") from exc
