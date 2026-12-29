@@ -1,37 +1,30 @@
-# Astra x — Full-stack Android AI starter
+# Astra x — Android AI app and API
 
-This project includes an Android client and a secure backend starter.
-
-## Included
-- Android chat UI with conversation history in memory
-- Tool modes: AI Brain, AI Coding, Deep Research, Image Studio, Video Analysis, 3D Studio, Voice Assistant
-- Android speech-to-text input and text-to-speech readout
-- Backend API endpoint for model-backed chat
-- Server-side API key configuration using environment variables
-- Backend integration notes for image/video/3D providers
+## Features implemented in this branch
+- Android chat interface with AI Brain, AI Coding, Deep Research, Image Studio, Video Analysis, 3D Studio and Voice Assistant modes.
+- Speech-to-text and text-to-speech through Android device services.
+- FastAPI backend for model-backed chat.
+- Deep Research mode uses the OpenAI Responses API web-search tool.
+- Image generation endpoint at `POST /v1/images/generate` (requires image-model access and API billing).
+- Video Analysis backend accepts up to eight sampled image frames at `POST /v1/chat` with mode `Video Analysis`; it analyzes those frames, not an entire video stream.
+- Health endpoint reports configured capabilities.
 
 ## Run the backend
 1. Install Python 3.10+.
 2. `cd backend`
-3. Create a virtual environment and activate it.
-4. `pip install -r requirements.txt`
-5. Set `OPENAI_API_KEY` in the server environment.
-6. Optional: set `OPENAI_MODEL` to a model available to your API account.
-7. Run: `uvicorn main:app --host 0.0.0.0 --port 8000`
+3. `pip install -r requirements.txt`
+4. Set `OPENAI_API_KEY` in the server environment.
+5. Optional: set `OPENAI_MODEL` and `OPENAI_IMAGE_MODEL`.
+6. Run: `uvicorn main:app --host 0.0.0.0 --port 8000`.
 
-For local Android emulator testing, the app uses `http://10.0.2.2:8000/`. For a physical phone or production, change `BASE_URL` in `Api.kt` to your HTTPS backend URL. Never use a plain HTTP public endpoint.
+Never put provider keys in the APK or GitHub. Use a secret manager/environment variables on your deployed backend.
 
-## Run Android
-1. Open the `android` folder in Android Studio.
-2. Let Gradle sync.
-3. Run the `app` configuration on an emulator or Android device.
-4. Start the backend first.
+## Android build
+Open `android` in Android Studio, sync Gradle, and run the app. The default `BASE_URL` is emulator-only. For a physical phone, set it to your deployed HTTPS backend URL.
 
-## Security
-- Keep API keys on the backend only.
-- Add user authentication, rate limiting, abuse protection, logging minimisation, and privacy/retention controls before public release.
-- Do not publish a backend with unrestricted access.
-- The app's backend URL is a development default, not a production endpoint.
-
-## Capability status
-Chat is wired to the backend. Voice input/output uses Android system speech services. Image generation, video understanding, and 3D generation have UI modes and backend extension points; they require separate provider integrations and are not falsely represented as active by this starter.
+## Important capability notes
+- Voice features use Android speech services.
+- Video analysis requires a client to sample frames and send them as image data URLs; this branch's backend does not decode arbitrary video files.
+- 3D Studio currently provides AI-assisted modelling guidance only. A 3D generation provider must be selected, configured, and tested before downloadable 3D assets can be offered.
+- Chat history is currently in-memory and is lost when the app process is cleared. Persistent local history is a next implementation step.
+- Before public release add authentication, rate limiting, request-size limits, privacy/retention controls, and restrictive CORS settings. Do not expose an unrestricted backend.
