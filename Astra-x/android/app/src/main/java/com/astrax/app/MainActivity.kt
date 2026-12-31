@@ -124,7 +124,7 @@ fun AstraApp(speak: (String) -> Unit) {
                                         val generated = AstraApi.service.generateImage(ImageRequest(prompt))
                                         messages = messages + ChatMessage("Generated image", false, generated.image_base64)
                                     } else {
-                                        val history = messages.takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
+                                        val history = messages.dropLast(1).takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
                                         val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, history = history)).reply
                                         messages = messages + ChatMessage(reply, false)
                                     }
