@@ -74,6 +74,7 @@ fun AstraApp(speak: (String) -> Unit) {
     var selectedTool by remember { mutableStateOf("AI Brain") }
     var showTools by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var serviceEnabled by remember { mutableStateOf(AstraAccessibilityService.isEnabled()) }
     val context = LocalContext.current
     var messages by remember {
         mutableStateOf(loadChat(context).ifEmpty { listOf(ChatMessage("Hi! I'm Astra x. What would you like to work on today?", false)) })
@@ -133,6 +134,7 @@ fun AstraApp(speak: (String) -> Unit) {
                                     } else if (selectedTool == "Device Control" && localDeviceAction(prompt) != null) {
                                         val action = localDeviceAction(prompt)!!
                                         val ok = AstraAccessibilityService.performAllowedAction(action)
+                                        serviceEnabled = AstraAccessibilityService.isEnabled()
                                         val label = when (action) {
                                             "BACK" -> "Back"
                                             "HOME" -> "Home"
@@ -178,7 +180,7 @@ fun AstraApp(speak: (String) -> Unit) {
                         Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 Text("Supported actions: go back, go home, show notifications, open quick settings.", fontSize = 12.sp, color = Muted)
-                                if (!AstraAccessibilityService.isEnabled()) {
+                                if (!serviceEnabled) {
                                     TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
                                         Icon(Icons.Default.Settings, contentDescription = null)
                                         Spacer(Modifier.width(6.dp))
@@ -380,8 +382,8 @@ private fun loadChat(context: Context): List<ChatMessage> {
 private fun saveChat(context: Context, messages: List<ChatMessage>) {
     try {
         val array = JSONArray()
-        messages.takeLast(80).forEach { message ->
-            array.put(JSONObject().put("text", message.text).put("fromUser", message.fromUser).put("imageBase64", message.imageBase64 ?: ""))
+        messages.takeLast(50).forEach { message ->
+            array.put(JSONObject().put("text", message.text.take(4000)).put("fromUser", message.fromUser).put("imageBase64", ""))
         }
         context.getSharedPreferences("astra_chat", Context.MODE_PRIVATE).edit().putString("messages", array.toString()).apply()
     } catch (_: Exception) { }
