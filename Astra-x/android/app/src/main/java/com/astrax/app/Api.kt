@@ -5,8 +5,8 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.POST
 
-// Emulator-only development address. A deployed HTTPS backend is required on a physical phone.
-private const val BASE_URL = "http://10.0.2.2:8000/"
+// Supplied by Gradle property ASTRA_API_BASE_URL; never place the provider API key in this app.
+private val BASE_URL = BuildConfig.ASTRA_API_BASE_URL
 
 data class ChatTurn(val role: String, val content: String)
 data class ChatRequest(
