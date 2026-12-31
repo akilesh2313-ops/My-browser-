@@ -124,7 +124,8 @@ fun AstraApp(speak: (String) -> Unit) {
                                         val generated = AstraApi.service.generateImage(ImageRequest(prompt))
                                         messages = messages + ChatMessage("Generated image", false, generated.image_base64)
                                     } else {
-                                        val history = messages.takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }\n                                        val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, history = history)).reply
+                                        val history = messages.takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
+                                        val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, history = history)).reply
                                         messages = messages + ChatMessage(reply, false)
                                     }
                                 } catch (e: Exception) {
@@ -301,7 +302,8 @@ fun ToolPanel(selected: String, onSelect: (String) -> Unit) {
         "Image Studio" to Icons.Default.Palette,
         "Video Analysis" to Icons.Default.Movie,
         "AI Coding" to Icons.Default.Code,
-        "3D Studio" to Icons.Default.ViewInAr,\n        "Device Control" to Icons.Default.PhoneAndroid,
+        "3D Studio" to Icons.Default.ViewInAr,
+        "Device Control" to Icons.Default.PhoneAndroid,
         "Deep Research" to Icons.Default.TravelExplore
     )
     Column(Modifier.width(190.dp).fillMaxHeight().background(Color.White).padding(10.dp)) {
