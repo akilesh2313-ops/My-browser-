@@ -1,12 +1,40 @@
 import os
+import time
+from collections import defaultdict, deque
+from threading import Lock
 from typing import List
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Astra x API", version="1.3.0")
+app = FastAPI(title="Astra x API", version="1.4.0")
+
+# Lightweight per-process abuse protection. For multiple replicas, use a shared
+# rate-limit store at the hosting layer.
+_RATE_LIMIT = int(os.getenv("ASTRA_RATE_LIMIT_PER_MINUTE", "30"))
+_requests = defaultdict(deque)
+_requests_lock = Lock()
+
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    if request.url.path.startswith("/v1/"):
+        length = request.headers.get("content-length")
+        if length and int(length) > 16 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Request is too large."})
+        client_ip = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        with _requests_lock:
+            bucket = _requests[client_ip]
+            while bucket and now - bucket[0] > 60:
+                bucket.popleft()
+            if len(bucket) >= _RATE_LIMIT:
+                return JSONResponse(status_code=429, content={"detail": "Too many requests. Try again shortly."})
+            bucket.append(now)
+    return await call_next(request)
 origins = [x.strip() for x in os.getenv("ASTRA_ALLOWED_ORIGINS", "*").split(",") if x.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -86,8 +114,8 @@ def chat(body: ChatRequest):
         ]
         content = [{"type": "input_text", "text": body.message}]
         for frame in body.images:
-            if not frame.startswith("data:image/"):
-                raise HTTPException(status_code=400, detail="Images must be image data URLs.")
+            if not frame.startswith("data:image/") or len(frame) > 5500000:
+                raise HTTPException(status_code=400, detail="Each image must be a valid image data URL under 4 MB.")
             content.append({"type": "input_image", "image_url": frame})
         conversation.append({"role": "user", "content": content})
         kwargs = {}
