@@ -6,6 +6,11 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.os.Bundle
+import android.provider.Settings
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,10 +74,12 @@ fun AstraApp(speak: (String) -> Unit) {
     var selectedTool by remember { mutableStateOf("AI Brain") }
     var showTools by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     var messages by remember {
-        mutableStateOf(listOf(ChatMessage("Hi! I'm Astra x. What would you like to work on today?", false)))
+        mutableStateOf(loadChat(context).ifEmpty { listOf(ChatMessage("Hi! I'm Astra x. What would you like to work on today?", false)) })
     }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(messages) { saveChat(context, messages) }
 
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -123,6 +130,19 @@ fun AstraApp(speak: (String) -> Unit) {
                                     if (selectedTool == "Image Studio") {
                                         val generated = AstraApi.service.generateImage(ImageRequest(prompt))
                                         messages = messages + ChatMessage("Generated image", false, generated.image_base64)
+                                    } else if (selectedTool == "Device Control" && localDeviceAction(prompt) != null) {
+                                        val action = localDeviceAction(prompt)!!
+                                        val ok = AstraAccessibilityService.performAllowedAction(action)
+                                        val label = when (action) {
+                                            "BACK" -> "Back"
+                                            "HOME" -> "Home"
+                                            "NOTIFICATIONS" -> "Notifications"
+                                            else -> "Quick settings"
+                                        }
+                                        messages = messages + ChatMessage(
+                                            if (ok) "${label} action sent to Android." else "Device control is not enabled. Tap Enable device controls below, then enable Astra x in Android Accessibility settings.",
+                                            false
+                                        )
                                     } else {
                                         val history = messages.dropLast(1).takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
                                         val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, history = history)).reply
@@ -154,6 +174,22 @@ fun AstraApp(speak: (String) -> Unit) {
                     showTools = false
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (selectedTool == "Device Control") {
+                        Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text("Supported actions: go back, go home, show notifications, open quick settings.", fontSize = 12.sp, color = Muted)
+                                if (!AstraAccessibilityService.isEnabled()) {
+                                    TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                                        Icon(Icons.Default.Settings, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Enable device controls")
+                                    }
+                                } else {
+                                    Text("Astra x device controls are enabled.", color = Green, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
                     if (messages.size == 1) WelcomePanel { selectedTool = it }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -321,4 +357,32 @@ fun ToolPanel(selected: String, onSelect: (String) -> Unit) {
             }
         }
     }
+}
+private fun localDeviceAction(prompt: String): String? = when (prompt.trim().lowercase(Locale.ROOT)) {
+    "go back", "press back" -> "BACK"
+    "go home", "press home" -> "HOME"
+    "show notifications", "open notifications" -> "NOTIFICATIONS"
+    "open quick settings", "show quick settings" -> "QUICK_SETTINGS"
+    else -> null
+}
+
+private fun loadChat(context: Context): List<ChatMessage> {
+    return try {
+        val raw = context.getSharedPreferences("astra_chat", Context.MODE_PRIVATE).getString("messages", "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            ChatMessage(item.optString("text"), item.optBoolean("fromUser"), item.optString("imageBase64").takeIf { it.isNotEmpty() })
+        }.takeLast(80)
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveChat(context: Context, messages: List<ChatMessage>) {
+    try {
+        val array = JSONArray()
+        messages.takeLast(80).forEach { message ->
+            array.put(JSONObject().put("text", message.text).put("fromUser", message.fromUser).put("imageBase64", message.imageBase64 ?: ""))
+        }
+        context.getSharedPreferences("astra_chat", Context.MODE_PRIVATE).edit().putString("messages", array.toString()).apply()
+    } catch (_: Exception) { }
 }
