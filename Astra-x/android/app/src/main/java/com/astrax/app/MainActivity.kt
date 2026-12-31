@@ -33,6 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -88,6 +91,14 @@ fun AstraApp(speak: (String) -> Unit) {
     }
     val scope = rememberCoroutineScope()
     LaunchedEffect(messages) { saveChat(context, messages) }
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) serviceEnabled = AstraAccessibilityService.isEnabled()
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
 
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -177,7 +188,7 @@ fun AstraApp(speak: (String) -> Unit) {
                             }
                         }
                     },
-                    onAttach = { videoLauncher.launch(arrayOf("video/*")) },
+                    onAttach = { selectedTool = "Video Analysis"; videoLauncher.launch(arrayOf("video/*")) },
                     onVoice = {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -194,6 +205,9 @@ fun AstraApp(speak: (String) -> Unit) {
                     showTools = false
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (selectedTool == "Video Analysis" && pendingVideoFrames.isNotEmpty()) {
+                        Text("Video ready: " + pendingVideoFrames.size + " frames sampled. Add a question and send.", modifier = Modifier.padding(14.dp), fontSize = 12.sp, color = Green)
+                    }
                     if (selectedTool == "Device Control") {
                         Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -381,7 +395,7 @@ fun ToolPanel(selected: String, onSelect: (String) -> Unit) {
         }
     }
 }
-private fun localDeviceAction(prompt: String): String? = when (prompt.trim().lowercase(Locale.ROOT)) {
+internal fun localDeviceAction(prompt: String): String? = when (prompt.trim().lowercase(Locale.ROOT)) {
     "go back", "press back" -> "BACK"
     "go home", "press home" -> "HOME"
     "show notifications", "open notifications" -> "NOTIFICATIONS"
