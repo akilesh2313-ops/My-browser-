@@ -10,7 +10,6 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.os.Bundle
-import android.provider.Settings
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,9 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -83,7 +79,6 @@ fun AstraApp(speak: (String) -> Unit) {
     var selectedTool by remember { mutableStateOf("AI Brain") }
     var showTools by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var serviceEnabled by remember { mutableStateOf(AstraAccessibilityService.isEnabled()) }
     var pendingVideoFrames by remember { mutableStateOf(emptyList<String>()) }
     val context = LocalContext.current
     var messages by remember {
@@ -91,15 +86,6 @@ fun AstraApp(speak: (String) -> Unit) {
     }
     val scope = rememberCoroutineScope()
     LaunchedEffect(messages) { saveChat(context, messages) }
-    DisposableEffect(context) {
-        val owner = context as? LifecycleOwner
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) serviceEnabled = AstraAccessibilityService.isEnabled()
-        }
-        owner?.lifecycle?.addObserver(observer)
-        onDispose { owner?.lifecycle?.removeObserver(observer) }
-    }
-
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val frames = withContext(Dispatchers.IO) { extractVideoFrames(context, uri) }
@@ -158,22 +144,8 @@ fun AstraApp(speak: (String) -> Unit) {
                                     if (selectedTool == "Image Studio") {
                                         val generated = AstraApi.service.generateImage(ImageRequest(prompt))
                                         messages = messages + ChatMessage("Generated image", false, generated.image_base64)
-                                    } else if (selectedTool == "Device Control" && localDeviceAction(prompt) != null) {
-                                        val action = localDeviceAction(prompt)!!
-                                        val ok = AstraAccessibilityService.performAllowedAction(action)
-                                        serviceEnabled = AstraAccessibilityService.isEnabled()
-                                        val label = when (action) {
-                                            "BACK" -> "Back"
-                                            "HOME" -> "Home"
-                                            "NOTIFICATIONS" -> "Notifications"
-                                            else -> "Quick settings"
-                                        }
-                                        messages = messages + ChatMessage(
-                                            if (ok) "${label} action sent to Android." else "Device control is not enabled. Tap Enable device controls below, then enable Astra x in Android Accessibility settings.",
-                                            false
-                                        )
                                     } else {
-                                        val history = messages.dropLast(1).takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
+                                        val history = messages.takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
                                         val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, images = if (selectedTool == "Video Analysis") pendingVideoFrames else emptyList(), history = history)).reply
                                         pendingVideoFrames = emptyList()
                                         messages = messages + ChatMessage(reply, false)
@@ -207,22 +179,6 @@ fun AstraApp(speak: (String) -> Unit) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     if (selectedTool == "Video Analysis" && pendingVideoFrames.isNotEmpty()) {
                         Text("Video ready: " + pendingVideoFrames.size + " frames sampled. Add a question and send.", modifier = Modifier.padding(14.dp), fontSize = 12.sp, color = Green)
-                    }
-                    if (selectedTool == "Device Control") {
-                        Surface(color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                Text("Supported actions: go back, go home, show notifications, open quick settings.", fontSize = 12.sp, color = Muted)
-                                if (!serviceEnabled) {
-                                    TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
-                                        Icon(Icons.Default.Settings, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Enable device controls")
-                                    }
-                                } else {
-                                    Text("Astra x device controls are enabled.", color = Green, fontSize = 12.sp)
-                                }
-                            }
-                        }
                     }
                     if (messages.size == 1) WelcomePanel { selectedTool = it }
                     LazyColumn(
@@ -376,7 +332,6 @@ fun ToolPanel(selected: String, onSelect: (String) -> Unit) {
         "Video Analysis" to Icons.Default.Movie,
         "AI Coding" to Icons.Default.Code,
         "3D Studio" to Icons.Default.ViewInAr,
-        "Device Control" to Icons.Default.PhoneAndroid,
         "Deep Research" to Icons.Default.TravelExplore
     )
     Column(Modifier.width(190.dp).fillMaxHeight().background(Color.White).padding(10.dp)) {
