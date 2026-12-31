@@ -1,30 +1,39 @@
-# Astra x — Android AI app and API
+# Astra x
 
-## Features implemented in this branch
-- Android chat interface with AI Brain, AI Coding, Deep Research, Image Studio, Video Analysis, 3D Studio and Voice Assistant modes.
-- Speech-to-text and text-to-speech through Android device services.
-- FastAPI backend for model-backed chat.
-- Deep Research mode uses the OpenAI Responses API web-search tool.
-- Image generation endpoint at `POST /v1/images/generate` (requires image-model access and API billing).
-- Video Analysis backend accepts up to eight sampled image frames at `POST /v1/chat` with mode `Video Analysis`; it analyzes those frames, not an entire video stream.
-- Health endpoint reports configured capabilities.
+Astra x is an Android chat client with a FastAPI backend. The Android app never contains the OpenAI provider key.
 
-## Run the backend
-1. Install Python 3.10+.
-2. `cd backend`
-3. `pip install -r requirements.txt`
-4. Set `OPENAI_API_KEY` in the server environment.
-5. Optional: set `OPENAI_MODEL` and `OPENAI_IMAGE_MODEL`.
-6. Run: `uvicorn main:app --host 0.0.0.0 --port 8000`.
+## Features
+- AI Brain, AI Coding, Deep Research, Image Studio, Video Analysis, 3D Studio and Voice Assistant modes.
+- Android speech-to-text and text-to-speech.
+- Local chat history saved on-device (up to 80 messages; generated image bytes are not persisted).
+- Deep Research uses the OpenAI Responses API web-search tool.
+- Image generation uses the configured OpenAI image model.
+- Device Control supports four explicit, allowlisted Android navigation actions after the user enables the Accessibility service.
 
-Never put provider keys in the APK or GitHub. Use a secret manager/environment variables on your deployed backend.
+## Deploy the backend
+1. Create a new Blueprint in Render using this repository. Render reads the root `render.yaml`.
+2. Set `OPENAI_API_KEY` in the Render service environment. Never commit this key or put it in the APK.
+3. Wait for deployment and check the service `/health` endpoint. The default service hostname is `https://astra-x-api.onrender.com`; use the actual hostname Render assigns if different.
+4. In GitHub repository Settings → Secrets and variables → Actions, add the repository secret `ASTRA_API_BASE_URL` with the full HTTPS base URL ending in `/`.
+5. Run the **Build Astra x APK** workflow on branch `astra-x`. Download the APK from the successful run or the `astra-x-latest` release.
+
+Provider access and billing are required for model-backed chat and image generation. The included in-memory rate limit is per process; use shared storage or hosting-level protection for multiple replicas.
 
 ## Android build
-Open `android` in Android Studio, sync Gradle, and run the app. The default `BASE_URL` is emulator-only. For a physical phone, set it to your deployed HTTPS backend URL.
+The Gradle property `ASTRA_API_BASE_URL` configures the backend URL. For local emulator development:
+```sh
+gradle assembleDebug -PASTRA_API_BASE_URL=http://10.0.2.2:8000/
+```
+For a physical phone, use a publicly reachable HTTPS URL.
 
-## Important capability notes
-- Voice features use Android speech services.
-- Video analysis requires a client to sample frames and send them as image data URLs; this branch's backend does not decode arbitrary video files.
-- 3D Studio currently provides AI-assisted modelling guidance only. A 3D generation provider must be selected, configured, and tested before downloadable 3D assets can be offered.
-- Chat history is currently in-memory and is lost when the app process is cleared. Persistent local history is a next implementation step.
-- Before public release add authentication, rate limiting, request-size limits, privacy/retention controls, and restrictive CORS settings. Do not expose an unrestricted backend.
+## Device controls
+Choose **Device Control**, tap **Enable device controls**, and enable Astra x in Android Accessibility settings. Supported exact commands:
+- `go back`
+- `go home`
+- `show notifications`
+- `open quick settings`
+
+The service does not read screen content or perform arbitrary taps, purchases, messages, or settings changes. Android permission can be disabled at any time.
+
+## Tests
+From `Astra-x/backend`, install requirements and run `pytest -q`. Android CI runs `gradle assembleDebug`. A successful build does not replace testing on a physical phone.
