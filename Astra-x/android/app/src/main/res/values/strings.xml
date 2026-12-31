@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Astra x</string>
-    <string name="astra_accessibility_description">Allows Astra x to perform basic navigation actions when you explicitly ask it to.</string>
+    <string name="astra_accessibility_description">Astra x uses Accessibility only for four user-requested navigation actions: Back, Home, Notifications, and Quick Settings. It does not read screen text, inspect app content, or perform taps.</string>
 </resources>
