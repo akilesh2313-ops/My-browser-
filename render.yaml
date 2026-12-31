@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: astra-x-api
+    runtime: docker
+    rootDir: Astra-x/backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4.1-mini
+      - key: OPENAI_IMAGE_MODEL
+        value: gpt-image-1
+      - key: ASTRA_RATE_LIMIT_PER_MINUTE
+        value: "30"
+      - key: ASTRA_ALLOWED_ORIGINS
+        value: "*"
