@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Astra x</string>
+    <string name="astra_accessibility_description">Allows Astra x to perform basic navigation actions when you explicitly ask it to.</string>
+</resources>
