@@ -5,13 +5,15 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.POST
 
-// Emulator-only development address. Set a deployed HTTPS backend URL for physical devices/release.
+// Emulator-only development address. A deployed HTTPS backend is required on a physical phone.
 private const val BASE_URL = "http://10.0.2.2:8000/"
 
+data class ChatTurn(val role: String, val content: String)
 data class ChatRequest(
     val message: String,
     val mode: String,
-    val images: List<String> = emptyList()
+    val images: List<String> = emptyList(),
+    val history: List<ChatTurn> = emptyList()
 )
 data class ChatResponse(val reply: String)
 data class ImageRequest(val prompt: String, val size: String = "1024x1024")
