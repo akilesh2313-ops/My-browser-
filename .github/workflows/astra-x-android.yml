@@ -6,6 +6,7 @@ on:
       - astra-x
     paths:
       - "Astra-x/android/**"
+      - "Astra-x/backend/**"
       - ".github/workflows/astra-x-android.yml"
   workflow_dispatch:
 
@@ -13,6 +14,22 @@ permissions:
   contents: write
 
 jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        working-directory: Astra-x/backend
+        run: pip install -r requirements.txt
+      - name: Run backend tests
+        working-directory: Astra-x/backend
+        run: pytest -q
+
   build:
     runs-on: ubuntu-latest
     steps:
