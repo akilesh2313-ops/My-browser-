@@ -37,7 +37,9 @@ jobs:
 
       - name: Build debug APK
         working-directory: Astra-x/android
-        run: gradle assembleDebug
+        env:
+          ASTRA_API_BASE_URL: ${{ secrets.ASTRA_API_BASE_URL }}
+        run: gradle assembleDebug -PASTRA_API_BASE_URL="${ASTRA_API_BASE_URL:-https://astra-x-api.onrender.com/}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
