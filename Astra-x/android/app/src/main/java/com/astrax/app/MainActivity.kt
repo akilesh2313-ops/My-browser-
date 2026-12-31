@@ -1,6 +1,10 @@
 package com.astrax.app
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import java.io.ByteArrayOutputStream
 import android.util.Base64
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -36,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private val Paper = Color(0xFFF7F7F8)
@@ -75,12 +81,22 @@ fun AstraApp(speak: (String) -> Unit) {
     var showTools by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var serviceEnabled by remember { mutableStateOf(AstraAccessibilityService.isEnabled()) }
+    var pendingVideoFrames by remember { mutableStateOf(emptyList<String>()) }
     val context = LocalContext.current
     var messages by remember {
         mutableStateOf(loadChat(context).ifEmpty { listOf(ChatMessage("Hi! I'm Astra x. What would you like to work on today?", false)) })
     }
     val scope = rememberCoroutineScope()
     LaunchedEffect(messages) { saveChat(context, messages) }
+
+    val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val frames = withContext(Dispatchers.IO) { extractVideoFrames(context, uri) }
+            pendingVideoFrames = frames
+            selectedTool = "Video Analysis"
+            if (frames.isEmpty()) messages = messages + ChatMessage("I couldn't read frames from that video. Try another video file.", false)
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -147,7 +163,8 @@ fun AstraApp(speak: (String) -> Unit) {
                                         )
                                     } else {
                                         val history = messages.dropLast(1).takeLast(20).map { ChatTurn(if (it.fromUser) "user" else "assistant", it.text) }
-                                        val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, history = history)).reply
+                                        val reply = AstraApi.service.chat(ChatRequest(prompt, selectedTool, images = if (selectedTool == "Video Analysis") pendingVideoFrames else emptyList(), history = history)).reply
+                                        pendingVideoFrames = emptyList()
                                         messages = messages + ChatMessage(reply, false)
                                     }
                                 } catch (e: Exception) {
@@ -160,6 +177,7 @@ fun AstraApp(speak: (String) -> Unit) {
                             }
                         }
                     },
+                    onAttach = { videoLauncher.launch(arrayOf("video/*")) },
                     onVoice = {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -304,12 +322,15 @@ fun MessageBubble(message: ChatMessage, onSpeak: () -> Unit) {
 }
 
 @Composable
-fun Composer(value: String, onValueChange: (String) -> Unit, onSend: () -> Unit, onVoice: () -> Unit) {
+fun Composer(value: String, onValueChange: (String) -> Unit, onSend: () -> Unit, onAttach: () -> Unit, onVoice: () -> Unit) {
     Surface(color = Paper, shadowElevation = 8.dp) {
         Row(
             Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onAttach) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Attach video for analysis", tint = Muted)
+            }
             IconButton(onClick = onVoice) {
                 Icon(Icons.Default.Mic, contentDescription = "Voice input", tint = Muted)
             }
@@ -387,4 +408,34 @@ private fun saveChat(context: Context, messages: List<ChatMessage>) {
         }
         context.getSharedPreferences("astra_chat", Context.MODE_PRIVATE).edit().putString("messages", array.toString()).apply()
     } catch (_: Exception) { }
+}
+
+private fun extractVideoFrames(context: Context, uri: Uri): List<String> {
+    val retriever = MediaMetadataRetriever()
+    val frames = mutableListOf<String>()
+    try {
+        retriever.setDataSource(context, uri)
+        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return emptyList()
+        if (durationMs <= 0L) return emptyList()
+        val samplePoints = listOf(10L, 35L, 65L, 90L)
+        for (percent in samplePoints) {
+            val timeUs = durationMs * percent * 1000L / 100L
+            val original = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+            val scale = minOf(1f, 960f / maxOf(original.width, original.height).toFloat())
+            val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(
+                original, (original.width * scale).toInt().coerceAtLeast(1),
+                (original.height * scale).toInt().coerceAtLeast(1), true
+            ) else original
+            val output = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 68, output)
+            frames.add("data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+            if (bitmap !== original) bitmap.recycle()
+            original.recycle()
+        }
+    } catch (_: Exception) {
+        return emptyList()
+    } finally {
+        try { retriever.release() } catch (_: Exception) { }
+    }
+    return frames
 }
