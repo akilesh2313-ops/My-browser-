@@ -1,5 +1,7 @@
+from io import BytesIO
 from types import SimpleNamespace
 
+from PIL import Image
 from fastapi.testclient import TestClient
 
 import main
@@ -8,13 +10,15 @@ from main import app
 client = TestClient(app)
 
 
-def test_health_reports_service_and_capabilities():
+def test_health_reports_hugging_face_provider():
     response = client.get("/health")
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["service"] == "Astra x"
+    assert payload["provider"] == "Hugging Face Inference Providers"
     assert payload["features"]["conversation_context"] is True
+    assert "device_control" not in payload["features"]
 
 
 def test_chat_rejects_invalid_history_role():
@@ -39,12 +43,12 @@ def test_image_rejects_unsupported_size():
 def test_chat_passes_history_and_returns_provider_text(monkeypatch):
     captured = {}
 
-    class FakeResponses:
+    class FakeCompletions:
         def create(self, **kwargs):
             captured.update(kwargs)
-            return SimpleNamespace(output_text="Hello from Astra.")
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Hello from Astra."))])
 
-    fake_client = SimpleNamespace(responses=FakeResponses())
+    fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
     monkeypatch.setattr(main, "get_client", lambda: fake_client)
     response = client.post("/v1/chat", json={
         "message": "What next?",
@@ -53,36 +57,46 @@ def test_chat_passes_history_and_returns_provider_text(monkeypatch):
     })
     assert response.status_code == 200
     assert response.json()["reply"] == "Hello from Astra."
-    assert captured["input"][0] == {"role": "user", "content": "Hi"}
-    assert captured["input"][-1]["role"] == "user"
+    assert captured["messages"][1] == {"role": "user", "content": "Hi"}
+    assert captured["messages"][-1] == {"role": "user", "content": "What next?"}
 
 
-def test_deep_research_enables_web_search(monkeypatch):
+def test_deep_research_adds_search_results(monkeypatch):
     captured = {}
 
-    class FakeResponses:
+    class FakeCompletions:
         def create(self, **kwargs):
             captured.update(kwargs)
-            return SimpleNamespace(output_text="Research summary.")
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Research summary with sources."))])
 
-    monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(responses=FakeResponses()))
+    monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())))
+    monkeypatch.setattr(main, "search_web", lambda query: "Title: Example\nSnippet: Evidence\nURL: https://example.com")
     response = client.post("/v1/chat", json={"message": "Research this", "mode": "Deep Research"})
     assert response.status_code == 200
-    assert captured["tools"] == [{"type": "web_search_preview"}]
+    assert "https://example.com" in captured["messages"][0]["content"]
 
 
 def test_image_endpoint_returns_generated_image(monkeypatch):
-    fake_data = SimpleNamespace(b64_json="aGVsbG8=")
-    fake_images = SimpleNamespace(generate=lambda **kwargs: SimpleNamespace(data=[fake_data]))
-    monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(images=fake_images))
+    class FakeClient:
+        def text_to_image(self, **kwargs):
+            return Image.new("RGB", (2, 2), "white")
+
+    monkeypatch.setattr(main, "get_client", lambda: FakeClient())
     response = client.post("/v1/images/generate", json={"prompt": "A simple blue square"})
     assert response.status_code == 200
-    assert response.json()["image_base64"] == "aGVsbG8="
+    assert response.json()["mime_type"] == "image/png"
+    assert response.json()["image_base64"]
+
+
+def test_chat_requires_hugging_face_token(monkeypatch):
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    response = client.post("/v1/chat", json={"message": "hello"})
+    assert response.status_code == 503
 
 
 def test_api_rate_limit_returns_429(monkeypatch):
     monkeypatch.setattr(main, "_RATE_LIMIT", 1)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
     main._requests.clear()
     first = client.post("/v1/chat", json={"message": "hello"})
     second = client.post("/v1/chat", json={"message": "hello"})
