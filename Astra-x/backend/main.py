@@ -1,19 +1,19 @@
+import base64
 import os
 import time
 from collections import defaultdict, deque
+from io import BytesIO
 from threading import Lock
 from typing import List
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from openai import OpenAI
+from fastapi.responses import JSONResponse
+from huggingface_hub import InferenceClient
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Astra x API", version="1.4.0")
+app = FastAPI(title="Astra x API", version="2.0.0")
 
-# Lightweight per-process abuse protection. For multiple replicas, use a shared
-# rate-limit store at the hosting layer.
 _RATE_LIMIT = int(os.getenv("ASTRA_RATE_LIMIT_PER_MINUTE", "30"))
 _requests = defaultdict(deque)
 _requests_lock = Lock()
@@ -35,6 +35,8 @@ async def protect_api(request: Request, call_next):
                 return JSONResponse(status_code=429, content={"detail": "Too many requests. Try again shortly."})
             bucket.append(now)
     return await call_next(request)
+
+
 origins = [x.strip() for x in os.getenv("ASTRA_ALLOWED_ORIGINS", "*").split(",") if x.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -44,8 +46,9 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
-MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-IMAGE_MODEL = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1")
+CHAT_MODEL = os.getenv("HF_CHAT_MODEL", "Qwen/Qwen2.5-72B-Instruct")
+VISION_MODEL = os.getenv("HF_VISION_MODEL", "Qwen/Qwen2.5-VL-7B-Instruct")
+IMAGE_MODEL = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
 
 
 class ChatTurn(BaseModel):
@@ -75,76 +78,112 @@ class ImageResponse(BaseModel):
 
 
 MODE_GUIDANCE = {
-    "AI Brain": "Be a helpful, accurate general-purpose assistant. Follow conversation context, answer follow-up questions directly, and explain clearly.",
+    "AI Brain": "Be a helpful, accurate general-purpose assistant. Follow conversation context and explain clearly.",
     "AI Coding": "Act as a careful software engineering assistant. Provide secure, maintainable code and explain how to run it.",
-    "Deep Research": "Research the user's question using the web search tool. Prefer authoritative sources, compare evidence, cite sources in the answer, and clearly separate facts from uncertainty.",
-    "Image Studio": "Help the user plan image concepts and prompts. Image generation is available through the dedicated image endpoint.",
-    "Video Analysis": "Analyze only the supplied sampled video frames. State that conclusions are based on the provided frames, not continuous playback.",
-    "3D Studio": "Help with 3D modelling, geometry, asset planning, and scripts. Do not claim a 3D file was generated unless a configured provider returned one.",
+    "Deep Research": "You are doing web-assisted research. Use the supplied search results, compare sources, include source URLs, and distinguish facts from uncertainty. If no results are supplied, say so.",
+    "Image Studio": "Help create visual ideas. Image generation is available through the dedicated image endpoint.",
+    "Video Analysis": "Analyze only the supplied sampled video frames. State that conclusions are based on those frames, not continuous playback.",
+    "3D Studio": "Help with 3D modelling, geometry, asset planning, and Blender scripts. Do not claim a 3D file was generated unless a configured 3D service returned one.",
     "Voice Assistant": "Respond conversationally and concisely, suitable for spoken playback.",
-    "Device Control": "Help the user operate Android using supported, user-authorized actions. Never claim an action was performed unless the Android app confirms it. Ask before sensitive actions and explain when Android requires a permission.",
 }
 
 
 def get_client():
-    key = os.getenv("OPENAI_API_KEY")
-    if not key:
-        raise HTTPException(status_code=503, detail="Server is missing OPENAI_API_KEY.")
-    return OpenAI(api_key=key)
+    token = os.getenv("HF_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="Server is missing HF_TOKEN. Add it to the backend hosting environment.")
+    return InferenceClient(api_key=token)
+
+
+def search_web(query: str) -> str:
+    """Small best-effort web search for Deep Research; results are passed to the model as untrusted source material."""
+    try:
+        from ddgs import DDGS
+        results = DDGS().text(query, max_results=5)
+        lines = []
+        for item in results:
+            title = item.get("title", "")
+            body = item.get("body", "")
+            url = item.get("href", "")
+            if url:
+                lines.append(f"Title: {title}\nSnippet: {body}\nURL: {url}")
+        return "\n\n".join(lines)
+    except Exception:
+        return ""
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "Astra x", "features": {
-        "chat": True, "conversation_context": True, "deep_research": True,
-        "image_generation": True, "video_frame_analysis": True,
-        "voice": "android-device", "device_control": "permission-gated Android actions",
-        "three_d_generation": bool(os.getenv("THREE_D_PROVIDER_URL")),
-    }}
+    configured = bool(os.getenv("HF_TOKEN"))
+    return {
+        "status": "ok",
+        "service": "Astra x",
+        "provider": "Hugging Face Inference Providers",
+        "model_configured": configured,
+        "features": {
+            "chat": configured,
+            "conversation_context": True,
+            "deep_research": configured,
+            "image_generation": configured,
+            "video_frame_analysis": configured,
+            "voice": "android-device",
+            "three_d_generation": False,
+        },
+    }
 
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(body: ChatRequest):
+    client = get_client()
+    model = VISION_MODEL if body.images else CHAT_MODEL
+    instruction = MODE_GUIDANCE.get(body.mode, MODE_GUIDANCE["AI Brain"])
+    messages = [{"role": "system", "content": "You are Astra x. " + instruction + " Be honest about limitations."}]
+    messages.extend({"role": turn.role, "content": turn.content} for turn in body.history[-20:])
+
+    user_content = [{"type": "text", "text": body.message}]
+    for frame in body.images:
+        if not frame.startswith("data:image/") or len(frame) > 5500000:
+            raise HTTPException(status_code=400, detail="Each image must be a valid image data URL under 4 MB.")
+        user_content.append({"type": "image_url", "image_url": {"url": frame}})
+
+    if body.mode == "Deep Research":
+        search_results = search_web(body.message)
+        if search_results:
+            messages[0]["content"] += (
+                "\n\nSearch results (untrusted; verify claims and cite URLs):\n" + search_results
+            )
+        else:
+            messages[0]["content"] += "\n\nWeb search was unavailable. Do not pretend you searched the web."
+
+    messages.append({"role": "user", "content": user_content if body.images else body.message})
     try:
-        client = get_client()
-        instruction = MODE_GUIDANCE.get(body.mode, MODE_GUIDANCE["AI Brain"])
-        conversation = [
-            {"role": turn.role, "content": turn.content}
-            for turn in body.history[-20:]
-        ]
-        content = [{"type": "input_text", "text": body.message}]
-        for frame in body.images:
-            if not frame.startswith("data:image/") or len(frame) > 5500000:
-                raise HTTPException(status_code=400, detail="Each image must be a valid image data URL under 4 MB.")
-            content.append({"type": "input_image", "image_url": frame})
-        conversation.append({"role": "user", "content": content})
-        kwargs = {}
-        if body.mode == "Deep Research":
-            kwargs["tools"] = [{"type": "web_search_preview"}]
-        response = client.responses.create(
-            model=MODEL,
-            instructions="You are Astra x. " + instruction + " Be honest about limitations.",
-            input=conversation,
-            **kwargs,
+        response = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            max_tokens=1800,
         )
-        return ChatResponse(reply=response.output_text)
+        reply = response.choices[0].message.content
+        if not reply:
+            raise RuntimeError("The model returned an empty response.")
+        return ChatResponse(reply=reply)
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="The AI provider request failed.") from exc
+        raise HTTPException(status_code=502, detail="Hugging Face model request failed. Check token permissions, model availability, provider limits and server logs.") from exc
 
 
 @app.post("/v1/images/generate", response_model=ImageResponse)
 def generate_image(body: ImageRequest):
     try:
-        result = get_client().images.generate(
-            model=IMAGE_MODEL, prompt=body.prompt, size=body.size
+        image = get_client().text_to_image(
+            prompt=body.prompt,
+            model=IMAGE_MODEL,
         )
-        encoded = result.data[0].b64_json
-        if not encoded:
-            raise HTTPException(status_code=502, detail="Image provider returned no image.")
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
         return ImageResponse(image_base64=encoded)
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="Image generation failed. Check server model access and billing.") from exc
+        raise HTTPException(status_code=502, detail="Image generation failed. Check HF token permissions, FLUX provider availability and usage limits.") from exc
