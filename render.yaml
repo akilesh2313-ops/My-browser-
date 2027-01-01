@@ -6,12 +6,14 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
-      - key: OPENAI_API_KEY
+      - key: HF_TOKEN
         sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4.1-mini
-      - key: OPENAI_IMAGE_MODEL
-        value: gpt-image-1
+      - key: HF_CHAT_MODEL
+        value: Qwen/Qwen2.5-72B-Instruct
+      - key: HF_VISION_MODEL
+        value: Qwen/Qwen2.5-VL-7B-Instruct
+      - key: HF_IMAGE_MODEL
+        value: black-forest-labs/FLUX.1-schnell
       - key: ASTRA_RATE_LIMIT_PER_MINUTE
         value: "30"
       - key: ASTRA_ALLOWED_ORIGINS
